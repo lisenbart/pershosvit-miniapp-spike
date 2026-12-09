@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Першосвіт — audio spike</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root { color-scheme: light; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 16px;
+      background: #f7f3ea;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 1.25rem; margin: 0 0 8px; }
+    p.note { margin: 0 0 16px; font-size: 0.95rem; opacity: 0.8; }
+    .row { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    button {
+      font-size: 1.15rem;
+      padding: 14px 16px;
+      border: 0;
+      border-radius: 10px;
+      background: #1a1a1a;
+      color: #fff;
+      text-align: left;
+    }
+    button.secondary { background: #3d5a40; }
+    button:active { opacity: 0.85; }
+    #now { font-size: 1.05rem; margin-bottom: 12px; min-height: 1.4em; }
+    #log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 15px;
+      line-height: 1.35;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 280px;
+      max-height: 55vh;
+      overflow: auto;
+    }
+    audio { width: 100%; margin: 8px 0 16px; }
+  </style>
+</head>
+<body>
+  <h1>Першосвіт · audio spike</h1>
+  <p class="note">Тест фонового звуку. Після кожного кроку — скріншот журналу.</p>
+  <div id="now">Зараз: —</div>
+  <div class="row">
+    <button id="btnLong" type="button">▶ Довгий файл (Різдво ~23 хв)</button>
+    <button id="btnPlaylist" class="secondary" type="button">▶ Плейлист (3 сингли)</button>
+    <button id="btnPause" type="button">⏸ Пауза / продовжити</button>
+  </div>
+  <audio id="player" playsinline preload="metadata"></audio>
+  <div id="log"></div>
+
+  <script>
+    const ARTIST = "Першосвіт";
+    const COVER = new URL("assets/cover.jpg", location.href).href;
+
+    const LONG = {
+      id: "christmas",
+      title: "Різдво — свята ~23 хв",
+      src: "audio/christmas.mp3",
+    };
+
+    const PLAYLIST = [
+      { id: "firetruck", title: "Пожежна машина", src: "audio/firetruck.mp3" },
+      { id: "football", title: "Футбол", src: "audio/football.mp3" },
+      { id: "wheels", title: "Колеса автобуса крутяться", src: "audio/wheels.mp3" },
+    ];
+
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      try { tg.ready(); } catch (e) {}
+      try { tg.expand(); } catch (e) {}
+    }
+
+    const player = document.getElementById("player");
+    const logEl = document.getElementById("log");
+    const nowEl = document.getElementById("now");
+    const lines = [];
+    let mode = null; // "long" | "playlist"
+    let playlistIndex = 0;
+    let current = null;
+
+    function ts() {
+      const d = new Date();
+      return d.toLocaleTimeString("uk-UA", { hour12: false }) +
+        "." + String(d.getMilliseconds()).padStart(3, "0");
+    }
+
+    function log(msg) {
+      lines.push(ts() + "  " + msg);
+      while (lines.length > 30) lines.shift();
+      logEl.textContent = lines.join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setNow(text) {
+      nowEl.textContent = "Зараз: " + text;
+    }
+
+    function absoluteSrc(rel) {
+      return new URL(rel, location.href).href;
+    }
+
+    function updateMediaSession(track) {
+      if (!("mediaSession" in navigator) || !track) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: ARTIST,
+          album: "Першосвіт spike",
+          artwork: [
+            { src: COVER, sizes: "512x512", type: "image/jpeg" },
+          ],
+        });
+      } catch (e) {
+        log("MediaSession metadata error: " + (e && e.message));
+      }
+    }
+
+    function bindMediaSessionHandlers() {
+      if (!("mediaSession" in navigator)) {
+        log("MediaSession: not supported");
+        return;
+      }
+      try {
+        navigator.mediaSession.setActionHandler("play", () => {
+          log("MediaSession play");
+          player.play().catch((e) => log("play error: " + e.message));
+        });
+        navigator.mediaSession.setActionHandler("pause", () => {
+          log("MediaSession pause");
+          player.pause();
+        });
+        navigator.mediaSession.setActionHandler("nexttrack", () => {
+          log("MediaSession nexttrack");
+          if (mode === "playlist") playPlaylistIndex(playlistIndex + 1);
+        });
+        navigator.mediaSession.setActionHandler("previoustrack", () => {
+          log("MediaSession previoustrack");
+          if (mode === "playlist") playPlaylistIndex(Math.max(0, playlistIndex - 1));
+        });
+        log("MediaSession handlers ready");
+      } catch (e) {
+        log("MediaSession handlers error: " + (e && e.message));
+      }
+    }
+
+    async function playTrack(track, label) {
+      current = track;
+      setNow(track.title);
+      updateMediaSession(track);
+      player.src = absoluteSrc(track.src);
+      try {
+        await player.play();
+        log((label || "play") + ": " + track.title);
+      } catch (e) {
+        log("play error: " + (e && e.message));
+      }
+    }
+
+    function playLong() {
+      mode = "long";
+      playlistIndex = 0;
+      log("mode: long file");
+      playTrack(LONG, "play");
+    }
+
+    function playPlaylistIndex(i) {
+      if (i < 0 || i >= PLAYLIST.length) {
+        log("playlist finished");
+        setNow("— (кінець плейлиста)");
+        return;
+      }
+      mode = "playlist";
+      const prev = playlistIndex;
+      playlistIndex = i;
+      if (prev !== i) log("track change: " + (prev + 1) + " → " + (i + 1));
+      playTrack(PLAYLIST[i], "playlist[" + (i + 1) + "/" + PLAYLIST.length + "]");
+    }
+
+    function playPlaylist() {
+      mode = "playlist";
+      playlistIndex = 0;
+      log("mode: playlist");
+      playPlaylistIndex(0);
+    }
+
+    document.getElementById("btnLong").addEventListener("click", playLong);
+    document.getElementById("btnPlaylist").addEventListener("click", playPlaylist);
+    document.getElementById("btnPause").addEventListener("click", () => {
+      if (player.paused) {
+        player.play().catch((e) => log("play error: " + e.message));
+      } else {
+        player.pause();
+      }
+    });
+
+    player.addEventListener("play", () => log("event play"));
+    player.addEventListener("pause", () => log("event pause"));
+    player.addEventListener("ended", () => {
+      log("event ended");
+      if (mode === "playlist") {
+        playPlaylistIndex(playlistIndex + 1);
+      } else {
+        setNow("— (кінець)");
+      }
+    });
+    player.addEventListener("error", () => {
+      const err = player.error;
+      log("audio error code=" + (err && err.code) + " " + (current && current.src));
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      log("visibilitychange → " + document.visibilityState);
+    });
+
+    if (tg) {
+      try {
+        tg.onEvent("activated", () => log("Telegram activated"));
+        tg.onEvent("deactivated", () => log("Telegram deactivated"));
+        log("Telegram WebApp ready, platform=" + (tg.platform || "?"));
+      } catch (e) {
+        log("Telegram events error: " + (e && e.message));
+      }
+    } else {
+      log("Telegram.WebApp missing (open via bot button)");
+    }
+
+    bindMediaSessionHandlers();
+    log("spike loaded");
+  </script>
+</body>
+</html>
